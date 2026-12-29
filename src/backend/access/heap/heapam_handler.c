@@ -35,6 +35,7 @@
 #include "catalog/storage.h"
 #include "catalog/storage_xlog.h"
 #include "commands/progress.h"
+#include "commands/vacuum.h"
 #include "executor/executor.h"
 #include "miscadmin.h"
 #include "pgstat.h"
@@ -1345,6 +1346,7 @@ heapam_index_build_range_scan(Relation heapRelation,
 		{
 			Page		page = BufferGetPage(hscan->rs_cbuf);
 
+			index_maintenance_delay_point(0);
 			LockBuffer(hscan->rs_cbuf, BUFFER_LOCK_SHARE);
 			heap_get_root_tuples(page, root_offsets);
 			LockBuffer(hscan->rs_cbuf, BUFFER_LOCK_UNLOCK);
@@ -1808,6 +1810,7 @@ heapam_index_validate_scan(Relation heapRelation,
 		{
 			Page		page = BufferGetPage(hscan->rs_cbuf);
 
+			index_maintenance_delay_point(0);
 			LockBuffer(hscan->rs_cbuf, BUFFER_LOCK_SHARE);
 			heap_get_root_tuples(page, root_offsets);
 			LockBuffer(hscan->rs_cbuf, BUFFER_LOCK_UNLOCK);

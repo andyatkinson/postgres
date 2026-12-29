@@ -1362,6 +1362,16 @@
   show_hook => 'show_in_hot_standby',
 },
 
+{ name => 'index_maintenance_cost_delay', type => 'real', context => 'PGC_USERSET', group => 'RESOURCES_IO',
+  short_desc => 'Cost delay in milliseconds for concurrent index builds.',
+  long_desc => '0 disables cost-based delay.',
+  flags => 'GUC_UNIT_MS',
+  variable => 'index_maintenance_cost_delay',
+  boot_val => '0',
+  min => '0',
+  max => '100',
+},
+
 { name => 'integer_datetimes', type => 'bool', context => 'PGC_INTERNAL', group => 'PRESET_OPTIONS',
   short_desc => 'Shows whether datetimes are integer based.',
   flags => 'GUC_REPORT | GUC_NOT_IN_SAMPLE | GUC_DISALLOW_IN_FILE',

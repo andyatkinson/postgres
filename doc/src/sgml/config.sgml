@@ -2872,6 +2872,30 @@ include_dir 'conf.d'
        </listitem>
       </varlistentry>
 
+      <varlistentry id="guc-index-maintenance-cost-delay" xreflabel="index_maintenance_cost_delay">
+       <term><varname>index_maintenance_cost_delay</varname> (<type>floating point</type>)
+       <indexterm>
+        <primary><varname>index_maintenance_cost_delay</varname> configuration parameter</primary>
+       </indexterm>
+       </term>
+       <listitem>
+        <para>
+         The amount of time that <command>CREATE INDEX CONCURRENTLY</command>
+         and <command>REINDEX CONCURRENTLY</command> will sleep when
+         <xref linkend="guc-vacuum-cost-limit"/> has been exceeded, using the
+         same page costs as <link
+         linkend="runtime-config-resource-vacuum-cost">vacuum</link>.  If this
+         value is specified without units, it is taken as milliseconds.  The
+         default is <literal>0</literal>, which disables the delay.
+         Only B-tree indexes are affected, and parallel workers are not used.
+        </para>
+        <para>
+         A slower build holds its snapshots and its lock on the table for
+         longer, which holds back <command>VACUUM</command>.
+        </para>
+       </listitem>
+      </varlistentry>
+
       <varlistentry id="guc-maintenance-io-concurrency" xreflabel="maintenance_io_concurrency">
        <term><varname>maintenance_io_concurrency</varname> (<type>integer</type>)
        <indexterm>

@@ -93,6 +93,13 @@ bool		vacuum_truncate;
 double		vacuum_cost_delay = 0;
 int			vacuum_cost_limit = 200;
 
+/*
+ * Variables for throttling concurrent index builds: the GUC parameter, and
+ * whether this process is running a throttled build now.
+ */
+double		index_maintenance_cost_delay = 0;
+bool		IndexMaintenanceThrottled = false;
+
 /* Variable for reporting cost-based vacuum delay from parallel workers. */
 int64		parallel_vacuum_worker_delay_ns = 0;
 
@@ -2510,6 +2517,43 @@ vac_close_indexes(int nindexes, Relation *Irel, LOCKMODE lockmode)
 	pfree(Irel);
 }
 
+/* Settings of a throttled index build, which index functions can't change */
+static double throttle_cost_delay;
+static int	throttle_cost_limit;
+
+/*
+ * Start or stop throttling this process with the current settings.
+ */
+void
+index_maintenance_throttle(bool active)
+{
+	if (active)
+	{
+		throttle_cost_delay = index_maintenance_cost_delay;
+		throttle_cost_limit = VacuumCostLimit;
+		vacuum_cost_delay = throttle_cost_delay;
+		vacuum_cost_limit = throttle_cost_limit;
+		VacuumCostBalance = 0;
+	}
+	VacuumCostActive = active;
+	IndexMaintenanceThrottled = active;
+}
+
+/*
+ * Guts of index_maintenance_delay_point().
+ */
+void
+index_maintenance_delay(int cost)
+{
+	/* If an index function ran ANALYZE, that reset these */
+	vacuum_cost_delay = throttle_cost_delay;
+	vacuum_cost_limit = throttle_cost_limit;
+	VacuumCostActive = true;
+
+	VacuumCostBalance += cost;
+	vacuum_delay_point(false);
+}
+
 /*
  * vacuum_delay_point --- check for interrupts and cost-based delay.
  *
@@ -2604,7 +2648,7 @@ vacuum_delay_point(bool is_analyze)
 		pg_usleep(msec * 1000);
 		pgstat_report_wait_end();
 
-		if (track_cost_delay_timing)
+		if (track_cost_delay_timing && !IndexMaintenanceThrottled)
 		{
 			instr_time	delay_end;
 			instr_time	delay;
