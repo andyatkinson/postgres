@@ -1504,6 +1504,42 @@ EXPLAIN (COSTS OFF)
 SELECT * FROM bitmap_split_or WHERE a = 1 AND (b = 1 OR b = 2) AND c = 2;
 DROP TABLE bitmap_split_or;
 
+-- Throttled concurrent builds take longer, and don't use parallel workers
+CREATE TABLE throttled (a) WITH (parallel_workers = 2) AS
+  SELECT generate_series(1, 5000);
+SET index_maintenance_cost_delay = '10ms';
+SET vacuum_cost_limit = 1;
+SET log_statement = 'none';
+SET client_min_messages = debug1;
+SELECT clock_timestamp() AS start \gset
+CREATE INDEX CONCURRENTLY throttled_a ON throttled (a);
+REINDEX INDEX CONCURRENTLY throttled_a;
+SELECT clock_timestamp() - :'start'::timestamptz >= '300 ms' AS throttled;
+RESET client_min_messages;
+-- An index function that runs ANALYZE doesn't end the throttling
+CREATE FUNCTION throttled_analyze() RETURNS void LANGUAGE plpgsql AS
+$$ BEGIN ANALYZE public.throttled_other; END $$;
+CREATE FUNCTION throttled_fn(a int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS
+$$
+BEGIN
+  IF a = 1 THEN
+    PERFORM public.throttled_analyze();
+    PERFORM set_config('throttled.start', clock_timestamp()::text, false);
+  ELSIF a = 5000 THEN
+    RAISE NOTICE 'throttled: %', clock_timestamp() -
+      current_setting('throttled.start')::timestamptz >= '100 ms';
+  END IF;
+  RETURN a;
+END
+$$;
+CREATE TABLE throttled_other AS SELECT 1 AS a;
+CREATE INDEX CONCURRENTLY throttled_fn_a ON throttled (throttled_fn(a));
+RESET log_statement;
+RESET index_maintenance_cost_delay;
+RESET vacuum_cost_limit;
+DROP TABLE throttled, throttled_other;
+DROP FUNCTION throttled_fn, throttled_analyze;
+
 --
 -- REINDEX SCHEMA
 --

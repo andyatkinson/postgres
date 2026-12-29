@@ -211,6 +211,7 @@
 
 #backend_flush_after = 0                # measured in pages, 0 disables
 #effective_io_concurrency = 16          # 1-1000; 0 disables issuing multiple simultaneous IO requests
+#index_maintenance_cost_delay = 0       # 0-100 milliseconds (0 disables)
 #maintenance_io_concurrency = 16        # 1-1000; same as effective_io_concurrency
 #io_max_combine_limit = 128kB           # usually 1-128 blocks (depends on OS)
                                         # (change requires restart)
