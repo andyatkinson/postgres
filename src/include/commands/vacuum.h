@@ -366,6 +366,10 @@ extern PGDLLIMPORT bool VacuumFailsafeActive;
 extern PGDLLIMPORT double vacuum_cost_delay;
 extern PGDLLIMPORT int vacuum_cost_limit;
 
+/* Variables for throttling concurrent index builds */
+extern PGDLLIMPORT int index_maintenance_io_limit;
+extern PGDLLIMPORT bool IndexMaintenanceThrottled;
+
 extern PGDLLIMPORT int64 parallel_vacuum_worker_delay_ns;
 
 /* in commands/vacuum.c */
@@ -397,6 +401,8 @@ extern bool vacuum_get_cutoffs(Relation rel, const VacuumParams *params,
 extern bool vacuum_xid_failsafe_check(const struct VacuumCutoffs *cutoffs);
 extern void vac_update_datfrozenxid(void);
 extern void vacuum_delay_point(bool is_analyze);
+extern void index_maintenance_throttle(bool active);
+extern void index_maintenance_delay(int npages);
 extern bool vacuum_is_permitted_for_relation(Oid relid, Form_pg_class reltuple,
 											 uint32 options, bool missing_ok);
 extern Relation vacuum_open_relation(Oid relid, RangeVar *relation,
@@ -452,5 +458,16 @@ extern bool std_typanalyze(VacAttrStats *stats);
 extern double anl_random_fract(void);
 extern double anl_init_selection_state(int n);
 extern double anl_get_next_S(double t, int n, double *stateptr);
+
+/*
+ * Delay point for throttled index builds.  'npages' is for writes that bypass
+ * the buffer manager.
+ */
+static inline void
+index_maintenance_delay_point(int npages)
+{
+	if (unlikely(IndexMaintenanceThrottled))
+		index_maintenance_delay(npages);
+}
 
 #endif							/* VACUUM_H */

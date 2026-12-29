@@ -1504,6 +1504,33 @@ EXPLAIN (COSTS OFF)
 SELECT * FROM bitmap_split_or WHERE a = 1 AND (b = 1 OR b = 2) AND c = 2;
 DROP TABLE bitmap_split_or;
 
+-- Throttled concurrent builds take longer, and don't use parallel workers
+CREATE TABLE throttled (a) WITH (parallel_workers = 2) AS
+  SELECT generate_series(1, 5000);
+SET index_maintenance_io_limit = '400kB';
+SET log_statement = 'none';
+SET client_min_messages = debug1;
+SELECT clock_timestamp() AS start \gset
+CREATE INDEX CONCURRENTLY throttled_a ON throttled (a);
+REINDEX INDEX CONCURRENTLY throttled_a;
+SELECT clock_timestamp() - :'start'::timestamptz >= '300 ms' AS throttled;
+RESET client_min_messages;
+-- An index function can't change the limit of the build
+CREATE FUNCTION throttled_fn(a int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS
+$$
+BEGIN
+  IF a = 1 THEN
+    PERFORM set_config('index_maintenance_io_limit', '0', false);
+  END IF;
+  RETURN a;
+END
+$$;
+CREATE INDEX CONCURRENTLY throttled_fn_a ON throttled (throttled_fn(a));
+RESET log_statement;
+RESET index_maintenance_io_limit;
+DROP TABLE throttled;
+DROP FUNCTION throttled_fn;
+
 --
 -- REINDEX SCHEMA
 --
