@@ -79,6 +79,7 @@
 
 #include <fcntl.h>
 
+#include "commands/vacuum.h"
 #include "storage/buffile.h"
 #include "utils/builtins.h"
 #include "utils/logtape.h"
@@ -270,6 +271,7 @@ ltsWriteBlock(LogicalTapeSet *lts, int64 blocknum, const void *buffer)
 	/* Update nBlocksWritten, if we extended the file */
 	if (blocknum == lts->nBlocksWritten)
 		lts->nBlocksWritten++;
+	index_maintenance_delay_point(0);
 }
 
 /*
@@ -287,6 +289,7 @@ ltsReadBlock(LogicalTapeSet *lts, int64 blocknum, void *buffer)
 				 errmsg("could not seek to block %" PRId64 " of temporary file",
 						blocknum)));
 	BufFileReadExact(lts->pfile, buffer, BLCKSZ);
+	index_maintenance_delay_point(0);
 }
 
 /*

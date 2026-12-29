@@ -43,6 +43,7 @@
 #include "commands/progress.h"
 #include "commands/repack.h"
 #include "commands/vacuum.h"
+#include "executor/instrument.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
 #include "pgstat.h"
@@ -50,6 +51,7 @@
 #include "postmaster/bgworker_internals.h"
 #include "postmaster/interrupt.h"
 #include "storage/bufmgr.h"
+#include "storage/latch.h"
 #include "storage/lmgr.h"
 #include "storage/pmsignal.h"
 #include "storage/proc.h"
@@ -72,6 +74,13 @@
 #define PARALLEL_VACUUM_DELAY_REPORT_INTERVAL_NS	(NS_PER_S)
 
 /*
+ * A throttled index build can save up this much unused time to spend on a
+ * burst of I/O, and doesn't bother to sleep for less than the minimum.
+ */
+#define INDEX_MAINTENANCE_MAX_BURST_MS	100
+#define INDEX_MAINTENANCE_MIN_SLEEP_MS	10
+
+/*
  * GUC parameters
  */
 int			vacuum_freeze_min_age;
@@ -92,6 +101,13 @@ bool		vacuum_truncate;
  */
 double		vacuum_cost_delay = 0;
 int			vacuum_cost_limit = 200;
+
+/*
+ * Variables for throttling concurrent index builds: the GUC parameter, and
+ * whether this process is running a throttled build now.
+ */
+int			index_maintenance_io_limit = 0;
+bool		IndexMaintenanceThrottled = false;
 
 /* Variable for reporting cost-based vacuum delay from parallel workers. */
 int64		parallel_vacuum_worker_delay_ns = 0;
@@ -2510,6 +2526,69 @@ vac_close_indexes(int nindexes, Relation *Irel, LOCKMODE lockmode)
 	pfree(Irel);
 }
 
+/* State of a throttled index build */
+static int	io_limit;			/* fixed, so index functions can't change it */
+static double io_paid_until;	/* when the I/O so far is paid for, in ms */
+static uint64 io_last_bytes;
+static uint64 io_direct_pages;
+
+static uint64
+index_maintenance_bytes(void)
+{
+	return pgWalUsage.wal_bytes + (uint64) BLCKSZ *
+		(pgBufferUsage.shared_blks_read + pgBufferUsage.shared_blks_dirtied +
+		 pgBufferUsage.temp_blks_read + pgBufferUsage.temp_blks_written +
+		 io_direct_pages);
+}
+
+/*
+ * Start or stop limiting this process to index_maintenance_io_limit.
+ */
+void
+index_maintenance_throttle(bool active)
+{
+	IndexMaintenanceThrottled = active;
+	io_limit = index_maintenance_io_limit;
+	io_paid_until = 0;
+	io_last_bytes = index_maintenance_bytes();
+}
+
+/*
+ * Guts of index_maintenance_delay_point().
+ *
+ * Waking up early is fine, as the next call sleeps for the rest.
+ */
+void
+index_maintenance_delay(int npages)
+{
+	uint64		bytes;
+	instr_time	t;
+	double		now;
+
+	io_direct_pages += npages;
+	bytes = index_maintenance_bytes();
+	if (bytes == io_last_bytes || !INTERRUPTS_CAN_BE_PROCESSED())
+		return;
+
+	INSTR_TIME_SET_CURRENT(t);
+	now = INSTR_TIME_GET_MILLISEC(t);
+
+	/* Allow limited bursts.  1 kB per second is 1.024 bytes per ms. */
+	io_paid_until = Max(io_paid_until, now - INDEX_MAINTENANCE_MAX_BURST_MS) +
+		(bytes - io_last_bytes) / (io_limit * 1.024);
+	io_last_bytes = bytes;
+
+	if (io_paid_until - now >= INDEX_MAINTENANCE_MIN_SLEEP_MS)
+	{
+		(void) WaitLatch(MyLatch,
+						 WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+						 (long) (io_paid_until - now),
+						 WAIT_EVENT_INDEX_MAINTENANCE_DELAY);
+		ResetLatch(MyLatch);
+		CHECK_FOR_INTERRUPTS();
+	}
+}
+
 /*
  * vacuum_delay_point --- check for interrupts and cost-based delay.
  *
@@ -2534,6 +2613,9 @@ vacuum_delay_point(bool is_analyze)
 
 	if (InterruptPending)
 		return;
+
+	/* Index validation gets here through the index AM */
+	index_maintenance_delay_point(0);
 
 	if (IsParallelWorker())
 	{

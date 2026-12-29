@@ -2872,6 +2872,28 @@ include_dir 'conf.d'
        </listitem>
       </varlistentry>
 
+      <varlistentry id="guc-index-maintenance-io-limit" xreflabel="index_maintenance_io_limit">
+       <term><varname>index_maintenance_io_limit</varname> (<type>integer</type>)
+       <indexterm>
+        <primary><varname>index_maintenance_io_limit</varname> configuration parameter</primary>
+       </indexterm>
+       </term>
+       <listitem>
+        <para>
+         The maximum amount of data per second that <command>CREATE INDEX
+         CONCURRENTLY</command> and <command>REINDEX CONCURRENTLY</command>
+         read and write, including temporary files and <acronym>WAL</acronym>.
+         If this value is specified without units, it is taken as kilobytes.
+         The default is <literal>0</literal>, which means no limit.
+         Only B-tree indexes are affected, and parallel workers are not used.
+        </para>
+        <para>
+         A slower build holds its snapshots and its lock on the table for
+         longer, which holds back <command>VACUUM</command>.
+        </para>
+       </listitem>
+      </varlistentry>
+
       <varlistentry id="guc-maintenance-io-concurrency" xreflabel="maintenance_io_concurrency">
        <term><varname>maintenance_io_concurrency</varname> (<type>integer</type>)
        <indexterm>

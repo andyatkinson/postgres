@@ -1188,6 +1188,10 @@ heapgettup_pagemode(HeapScanDesc scan,
 		linesleft = scan->rs_ntuples;
 		lineindex = ScanDirectionIsForward(dir) ? 0 : linesleft - 1;
 
+		/* For other pages, the index build does this itself */
+		if (unlikely(linesleft == 0))
+			index_maintenance_delay_point(0);
+
 		/* block is the same for all tuples, set it once outside the loop */
 		ItemPointerSetBlockNumber(&tuple->t_self, scan->rs_cblock);
 

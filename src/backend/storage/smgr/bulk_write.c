@@ -38,6 +38,7 @@
 
 #include "access/xloginsert.h"
 #include "access/xlogrecord.h"
+#include "commands/vacuum.h"
 #include "storage/bufpage.h"
 #include "storage/bulk_write.h"
 #include "storage/smgr.h"
@@ -304,6 +305,7 @@ smgr_bulk_flush(BulkWriteState *bulkstate)
 	}
 
 	bulkstate->npending = 0;
+	index_maintenance_delay_point(npending);
 }
 
 /*

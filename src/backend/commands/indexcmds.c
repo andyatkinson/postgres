@@ -45,6 +45,7 @@
 #include "commands/progress.h"
 #include "commands/tablecmds.h"
 #include "commands/tablespace.h"
+#include "commands/vacuum.h"
 #include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
@@ -125,6 +126,7 @@ static void ReindexPartitions(const ReindexStmt *stmt, Oid relid,
 							  const ReindexParams *params, bool isTopLevel);
 static void ReindexMultipleInternal(const ReindexStmt *stmt, const List *relids,
 									const ReindexParams *params);
+static void build_index_throttled(Oid heapId, Oid indexId, Snapshot snapshot);
 static bool ReindexRelationConcurrently(const ReindexStmt *stmt,
 										Oid relationOid,
 										const ReindexParams *params);
@@ -1763,7 +1765,7 @@ DefineIndex(ParseState *pstate,
 	PushActiveSnapshot(GetTransactionSnapshot());
 
 	/* Perform concurrent build of index */
-	index_concurrently_build(tableId, indexRelationId);
+	build_index_throttled(tableId, indexRelationId, InvalidSnapshot);
 
 	/* we can do away with our snapshot */
 	PopActiveSnapshot();
@@ -1809,7 +1811,7 @@ DefineIndex(ParseState *pstate,
 	/*
 	 * Scan the index and the heap, insert any missing index entries.
 	 */
-	validate_index(tableId, indexRelationId, snapshot);
+	build_index_throttled(tableId, indexRelationId, snapshot);
 
 	/*
 	 * Drop the reference snapshot.  We must do this before waiting out other
@@ -3786,6 +3788,31 @@ ReindexUnpinRelations(List *relations)
 }
 
 /*
+ * Build an index concurrently or, given a snapshot, validate it.  Throttle
+ * that if enabled.  Only btree has the necessary delay points.
+ */
+static void
+build_index_throttled(Oid heapId, Oid indexId, Snapshot snapshot)
+{
+	if (index_maintenance_io_limit > 0 &&
+		get_rel_relam(indexId) == BTREE_AM_OID)
+		index_maintenance_throttle(true);
+
+	PG_TRY();
+	{
+		if (snapshot != InvalidSnapshot)
+			validate_index(heapId, indexId, snapshot);
+		else
+			index_concurrently_build(heapId, indexId);
+	}
+	PG_FINALLY();
+	{
+		index_maintenance_throttle(false);
+	}
+	PG_END_TRY();
+}
+
+/*
  * ReindexRelationConcurrently - process REINDEX CONCURRENTLY for given
  * relation OID
  *
@@ -4393,7 +4420,8 @@ ReindexRelationConcurrently(const ReindexStmt *stmt, Oid relationOid, const Rein
 		pinnedRels = ReindexPinRelations(relationLocks);
 
 		/* Perform concurrent build of new index */
-		index_concurrently_build(newidx->tableId, newidx->indexId);
+		build_index_throttled(newidx->tableId, newidx->indexId,
+							  InvalidSnapshot);
 
 		ReindexUnpinRelations(pinnedRels);
 
@@ -4467,7 +4495,7 @@ ReindexRelationConcurrently(const ReindexStmt *stmt, Oid relationOid, const Rein
 		 */
 		pinnedRels = ReindexPinRelations(relationLocks);
 
-		validate_index(newidx->tableId, newidx->indexId, snapshot);
+		build_index_throttled(newidx->tableId, newidx->indexId, snapshot);
 
 		ReindexUnpinRelations(pinnedRels);
 
